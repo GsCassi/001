@@ -21,16 +21,37 @@
       <div class="brand-icon-box">
         <i class="fa-solid fa-file-lines"></i>
       </div>
-      <div class="brand-text-container">
+        <div class="brand-text-container" style="min-width: 0;">
         <span class="brand-title">SIGE</span>
-        <span class="brand-subtitle">Sistema Integrado de Gestão Empresarial</span>
+        <span class="brand-subtitle" style="white-space: normal; line-height: 1.25; display: block;">
+          Sistema Integrado de<br>Gestão Empresarial
+        </span>
       </div>
     </div>
   </div>
 
-  <ul class="sidebar-menu">
-    <li><a class="nav-item active"><i class="fa-solid fa-wallet"></i> <span>Resultado Gerencial</span></a></li>
+<ul class="sidebar-menu">
+    <li id="nav-item-dashboard" style="display: none;"><a class="nav-item" data-view="view-dashboard" data-title="Dashboard"><i class="fa-solid fa-house"></i> <span>Dashboard</span></a></li>
+    <li><a class="nav-item active" id="nav-link-financeiro" data-view="view-financeiro" data-title="Resultado Gerencial"><i class="fa-solid fa-wallet"></i> <span>Resultado Gerencial</span></a></li>
   </ul>
+
+<div class="sidebar-footer">
+    <svg class="sidebar-footer-logo" viewBox="0 0 600 165" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Marte Engenharia">
+      <!-- Símbolo Geométrico M -->
+      <polygon points="0,152 72,8 106,8 34,152" fill="#888888"/>
+      <polygon points="72,8 158,8 115,82" fill="#888888"/>
+      <polygon points="124,8 158,8 230,152 196,152" fill="#888888"/>
+      <polygon points="115,82 78,152 152,152" fill="#a61c30"/>
+      <!-- Texto Institucional -->
+      <text x="268" y="84" fill="#52525b" font-family="Inter, Arial, sans-serif" font-size="82" font-weight="600" letter-spacing="3">MARTE</text>
+      <text x="271" y="142" fill="#686870" font-family="Inter, Arial, sans-serif" font-size="52" font-weight="400" letter-spacing="0.5">Engenharia</text>
+    </svg>
+    <span class="sidebar-footer-tagline">Construindo o futuro com energia.</span>
+    <div class="sidebar-footer-info">
+      <span class="sidebar-footer-dev">Desenvolvido por TIC</span>
+      <span class="sidebar-footer-version">v1.0.0</span>
+    </div>
+  </div>
 </aside>
 
   <!-- WRAPPER PRINCIPAL -->
@@ -39,16 +60,68 @@
     <header class="topbar">
       <div class="topbar-left">
         
-        <span class="system-title" style="font-weight:600;">SIGE | Resultado Gerencial</span>
+      <span class="system-title" id="page-title" style="font-weight:600;">SIGE | Resultado Gerencial</span>
       </div>
-      <div class="topbar-right">
+      <div class="topbar-right" style="display: flex; align-items: center; gap: 16px;">
         <!-- Seu botão de logout existente com o novo estilo -->
+         <select class="input-select" id="dashboard-year-filter" style="display: none;" onchange="loadDashboardData(this.value)"></select>
         <button class="btn-logout" onclick="logout()"><i class="fa-solid fa-right-from-bracket"></i> Sair</button>
       </div>
     </header>
 
-    <!-- ÁREA DE CONTEÚDO (Onde seu código começa) -->
+    <!-- ÁREA DE CONTEÚDO -->
     <main class="content-area">
+
+      <!-- 1. DASHBOARD VIEW -->
+      <div id="view-dashboard" class="view-content">
+        <div class="dashboard-grid">
+          <div class="kpi-card col-6">
+            <div class="kpi-title">Total de Receitas</div>
+            <div class="kpi-value" id="kpi-receitas">R$ 0,00</div>
+            <div class="kpi-badge positive"><i class="fa-solid fa-arrow-up"></i> Acumulado no Exercício</div>
+          </div>
+
+          <div class="kpi-card col-6">
+            <div class="kpi-title">Total de Despesas e Custos</div>
+            <div class="kpi-value" id="kpi-despesas">R$ 0,00</div>
+            <div class="kpi-badge negative"><i class="fa-solid fa-arrow-down"></i> Acumulado no Exercício</div>
+          </div>
+
+          <div class="card-panel col-8">
+            <div class="panel-header">
+              <span class="panel-title"><i class="fa-solid fa-chart-column" style="color: #a61c30;"></i> Evolução Contábil - Receitas vs. Despesas</span>
+            </div>
+            <div style="height: 260px;">
+              <canvas id="chartReceitasDespesas"></canvas>
+            </div>
+          </div>
+
+          <div class="card-panel col-4">
+            <div class="panel-header">
+              <span class="panel-title"><i class="fa-solid fa-globe" style="color: #a61c30;"></i> Indicadores de Mercado</span>
+            </div>
+              <ul class="widget-list">
+                <li class="widget-item"><span>Ibovespa</span><strong id="ind-ibov">Carregando...</strong></li>
+                <li class="widget-item"><span>Dólar (USD)</span><strong id="ind-usd">Carregando...</strong></li>
+                <li class="widget-item"><span>Euro (EUR)</span><strong id="ind-eur">Carregando...</strong></li>
+                <li class="widget-item"><span>Taxa Selic</span><strong id="ind-selic">Carregando...</strong></li>
+            </ul>
+          </div>
+
+          <div class="card-panel col-12">
+            <div class="panel-header">
+              <span class="panel-title"><i class="fa-solid fa-chart-line" style="color: #a61c30;"></i> Comparativo e Histórico Consolidado dos Últimos Anos</span>
+            </div>
+            <div style="height: 200px;">
+              <canvas id="chartHistoricoAnual"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. START OF RESULTADO GERENCIAL VIEW -->
+      <div id="view-financeiro" class="view-content active">
+      
     
     <div class="card-panel upload-card" style="margin-bottom: 24px;">
       <div class="panel-header">
@@ -169,7 +242,7 @@
 
     
     <div id="yearsContainer"></div>
-
+  </div>
     <div id="chartModal" class="modal" onclick="closeModalOnOutsideClick(event)">
       <div class="modal-content">
         <span class="close-btn" onclick="closeModal()">&times;</span>
@@ -238,10 +311,33 @@
         return u;
       }
 
-      function initRoleUI(user) {
+function initRoleUI(user) {
         isAdmin = user.role === "admin"; // Store this globally
         if (!isAdmin) {
           document.querySelector(".upload-card").style.display = "none";
+        }
+
+        const navDashItem = document.getElementById("nav-item-dashboard");
+        const navDashLink = navDashItem ? navDashItem.querySelector(".nav-item") : null;
+        const navFinLink = document.getElementById("nav-link-financeiro");
+        const viewDash = document.getElementById("view-dashboard");
+        const viewFin = document.getElementById("view-financeiro");
+        const yearFilter = document.getElementById("dashboard-year-filter");
+        const pageTitle = document.getElementById("page-title");
+
+        if (user.canViewFinancialDashboard) {
+          if (navDashItem) navDashItem.style.display = "";
+          if (navDashLink) navDashLink.classList.add("active");
+          if (navFinLink) navFinLink.classList.remove("active");
+          if (viewDash) viewDash.classList.add("active");
+          if (viewFin) viewFin.classList.remove("active");
+          if (yearFilter) yearFilter.style.display = "";
+          if (pageTitle) pageTitle.textContent = "SIGE | Dashboard";
+          if (typeof loadMarketIndicators === "function") loadMarketIndicators();
+        } else {
+          if (navDashItem) navDashItem.remove();
+          if (viewDash) viewDash.remove();
+          if (yearFilter) yearFilter.remove();
         }
       }
 
@@ -1237,7 +1333,7 @@ function renderYears(data) {
       tbody.appendChild(sumRow(TOTAL_LABELS.T4, filteredTotals(finalT4)));
     }
     tableWrapper.appendChild(table);
-    container.appendChild(table);
+    container.appendChild(tableWrapper);
   });
 
   applyMonthVisibility();
@@ -1503,6 +1599,8 @@ function toggleCategories(topicRow) {
         });
       }
 
+//***********************
+      /* OLD
       function toggleCategories(topicRow) {
         //getting the next sibling. The next row
         let row = topicRow.nextElementSibling;
@@ -1523,6 +1621,8 @@ function toggleCategories(topicRow) {
         //if we just collapsed, change the arrow
         if (icon) icon.textContent = isCollapsed ? "▶" : "▼";
       }
+
+      */
       
       /* ---------- LOGOUT ---------- */
       async function logout() {
@@ -1551,13 +1651,17 @@ function toggleCategories(topicRow) {
       (async () => {
         const me = await checkAuth();
         initRoleUI(me);
-        loadOwners();
+        if (me.canViewFinancialDashboard) {
+          loadDashboardData();
+        }
+        loadOwners(me);
         loadAccounts();
         loadYearlyOverview();
         loadMonthlyProfit();
       })();
 
     </script>
+    <script src="dashboard.js"></script>
     </main>
   </div>
 </body>

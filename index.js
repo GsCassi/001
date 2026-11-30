@@ -394,6 +394,17 @@ app.post(
           activeUsersMap[u.id] = u;
         });
 
+        // 1.5 FETCH CREDIT ACCOUNTS (PostgreSQL)
+        const creditoRes = await pool.query(`
+          SELECT id_usuario_mysql, conta_credito 
+          FROM usuario_contas_credito
+        `);
+
+        const creditoMap = {};
+        creditoRes.rows.forEach(r => {
+          creditoMap[r.id_usuario_mysql] = r.conta_credito;
+        });
+
         // 2. FETCH TIMESHEETS WITH NUMEROPROJETO AND AREAPROJETO (MySQL View)
         const [timesheetRes] = await mysqlPool.execute(`
           SELECT 
@@ -485,13 +496,13 @@ app.post(
               const allocatedValue = Number((valorTotal * proportion).toFixed(2));
 
               const isOH = log.ccusto.toUpperCase().endsWith("OH");
-              const debito = isOH ? 41 : 42;
-              const credito = 999; // Ficticious credit code placeholder
+              const debito = isOH ? 41150010003 : 42150010003;
+              const userCredito = creditoMap[userId] || "N/A";
 
               rawOutputRows.push({
                 "Data": processDate,
                 "Debito": debito,
-                "Credito": credito,
+                "Credito": userCredito,
                 "C.Custo": log.ccusto,
                 "Historico": historicoText,
                 "Valor": allocatedValue
@@ -500,13 +511,13 @@ app.post(
           } else {
             // FALLBACK: Dump 100% to default cost center
             const isOH = defaultCcusto.toUpperCase().endsWith("OH");
-            const debito = isOH ? 41 : 42;
-            const credito = 999;
+            const debito = isOH ? 41150010003 : 42150010003;
+            const userCredito = creditoMap[userId] || "N/A";
 
             rawOutputRows.push({
               "Data": processDate,
               "Debito": debito,
-              "Credito": credito,
+              "Credito": userCredito,
               "C.Custo": defaultCcusto,
               "Historico": historicoText,
               "Valor": Number(valorTotal.toFixed(2))
@@ -767,11 +778,17 @@ app.post("/api/login", async (req, res) => {
   if (user.senha !== senha)
     return res.status(401).json({ error: "Senha inválida" });
 
+  const normalizedLogin = String(user.login || "").trim().toLowerCase();
+  const normalizedNome = String(user.nome || "").trim().toLowerCase();
+
   req.session.user = {
     id: user.id,
     login: user.login,
     nome: user.nome,
-    role: user.funcao
+    role: user.funcao,
+    canViewFinancialDashboard:
+      normalizedLogin === "fabio.fonseca" ||
+      normalizedNome === "fabio fonseca"
   };
 
   // --- SIMPLE ACCESS LOG ---
@@ -1120,6 +1137,176 @@ app.get("/api/yearly-overview", requireAuth, async (req, res) => {
   }
 });
 
+function requireFinancialDashboard(req, res, next) {
+  if (!req.session?.user?.canViewFinancialDashboard) {
+    return res.status(403).json({ error: "Acesso restrito à Diretoria Financeira." });
+  }
+  next();
+}
+
+// ---------------------------------------------------------
+// GET: Consolidated Executive Dashboard Data
+// ---------------------------------------------------------
+app.get("/api/dashboard-summary", requireAuth, requireFinancialDashboard, async (req, res) => {
+  try {
+    let allowedAccounts = null;
+    if (req.session.user?.role === "gerente") {
+      allowedAccounts = await getAllowedCostCenters(req.session.user.login);
+      if (allowedAccounts.length === 0) {
+        return res.json({
+          selectedYear: null,
+          availableYears: [],
+          kpis: { totalReceitas: 0, totalDespesas: 0, resultadoLiquido: 0 },
+          monthly: { receitas: Array(12).fill(0), despesas: Array(12).fill(0) },
+          yearlyHistory: []
+        });
+      }
+    }
+
+    let ccFilter = "";
+    const baseParams = [];
+    if (allowedAccounts) {
+      const pgAccounts = allowedAccounts.map(acc => (acc.length > 6 ? acc.slice(-6) : acc));
+      ccFilter = ` AND RIGHT(t.ccusto, 6) = ANY($1::text[]) `;
+      baseParams.push(pgAccounts);
+    }
+
+    // 1. Get available years
+    const yearsRes = await pool.query(
+      `SELECT DISTINCT EXTRACT(YEAR FROM t.mes)::int AS ano
+       FROM transacoes t
+       WHERE t.mes IS NOT NULL ${ccFilter}
+       ORDER BY ano DESC`,
+      baseParams
+    );
+    const availableYears = yearsRes.rows.map(r => r.ano);
+    const targetYear = req.query.year ? Number(req.query.year) : (availableYears[0] || new Date().getFullYear());
+
+    // 2. Fetch monthly totals (T1 = Receitas, T2 + T3 = Despesas Totais, matching Resultado Gerencial)
+    const yearParamIdx = baseParams.length + 1;
+    const monthlyQuery = `
+      SELECT 
+        EXTRACT(MONTH FROM t.mes)::int AS mes,
+        c.ordem_titulo,
+        SUM(t.debito + t.credito) AS total
+      FROM transacoes t
+      JOIN codigos co ON t.codigo = co.codigo
+      JOIN categorias c ON co.id_da_categoria = c.id
+      WHERE EXTRACT(YEAR FROM t.mes) = $${yearParamIdx}
+        ${ccFilter}
+      GROUP BY mes, c.ordem_titulo
+      ORDER BY mes
+    `;
+    const monthlyRes = await pool.query(monthlyQuery, [...baseParams, targetYear]);
+
+    const receitasMensais = Array(12).fill(0);
+    const despesasMensaisRaw = Array(12).fill(0);
+
+    monthlyRes.rows.forEach(r => {
+      const idx = r.mes - 1;
+      const val = Number(r.total) || 0;
+      if (r.ordem_titulo === 1) {
+        receitasMensais[idx] += val;
+      } else if (r.ordem_titulo === 2 || r.ordem_titulo === 3) {
+        // Keep signed values while summing T2 + T3 so credits offset debits properly
+        despesasMensaisRaw[idx] += val;
+      }
+    });
+
+    const totalReceitas = receitasMensais.reduce((a, b) => a + b, 0);
+    const totalDespesas = Math.abs(despesasMensaisRaw.reduce((a, b) => a + b, 0));
+
+    // 3. Fetch multi-year consolidated net result (T1 + T2 + T3 + T4)
+    const yearlyQuery = `
+      SELECT 
+        EXTRACT(YEAR FROM t.mes)::int AS ano,
+        SUM(t.debito + t.credito) AS resultado_liquido
+      FROM transacoes t
+      JOIN codigos co ON t.codigo = co.codigo
+      JOIN categorias c ON co.id_da_categoria = c.id
+      WHERE t.mes IS NOT NULL ${ccFilter}
+      GROUP BY ano
+      ORDER BY ano ASC
+    `;
+    const yearlyRes = await pool.query(yearlyQuery, baseParams);
+
+    res.json({
+      selectedYear: targetYear,
+      availableYears,
+      kpis: {
+        totalReceitas,
+        totalDespesas,
+        resultadoLiquido: yearlyRes.rows.find(r => r.ano === targetYear)?.resultado_liquido || 0
+      },
+      monthly: {
+        receitas: receitasMensais,
+        // Convert monthly net expenses to positive magnitude for bar chart display
+        despesas: despesasMensaisRaw.map(v => Math.abs(v))
+      },
+      yearlyHistory: yearlyRes.rows.map(r => ({
+        ano: r.ano,
+        resultado: Number(r.resultado_liquido) || 0
+      }))
+    });
+  } catch (err) {
+    console.error("Error fetching dashboard summary:", err);
+    res.status(500).send("Erro ao carregar dados do Dashboard");
+  }
+});
+
+// ---------------------------------------------------------
+// GET: Real-Time Market Indicators (Yahoo Finance + BCB Selic)
+// ---------------------------------------------------------
+let marketCache = { data: null, timestamp: 0 };
+const MARKET_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+
+app.get("/api/market-indicators", requireAuth, async (req, res) => {
+  try {
+    if (marketCache.data && Date.now() - marketCache.timestamp < MARKET_CACHE_TTL) {
+      return res.json(marketCache.data);
+    }
+
+    const fetchYahooQuote = async (symbol) => {
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=2d`;
+      const json = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0" }
+      }).then(r => r.json());
+
+      const meta = json?.chart?.result?.[0]?.meta;
+      if (!meta?.regularMarketPrice) return null;
+
+      const price = Number(meta.regularMarketPrice);
+      const prev = Number(meta.chartPreviousClose || price);
+      const pctChange = prev ? ((price - prev) / prev) * 100 : 0;
+      return { value: price, pctChange };
+    };
+
+    const [ibovRes, usdRes, eurRes, selicRes] = await Promise.allSettled([
+      fetchYahooQuote("^BVSP"),
+      fetchYahooQuote("USDBRL=X"),
+      fetchYahooQuote("EURBRL=X"),
+      fetch("https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/ultimos/1?formato=json").then(r => r.json())
+    ]);
+
+    const ibov = ibovRes.status === "fulfilled" ? ibovRes.value : null;
+    const usd = usdRes.status === "fulfilled" ? usdRes.value : null;
+    const eur = eurRes.status === "fulfilled" ? eurRes.value : null;
+
+    let selic = null;
+    if (selicRes.status === "fulfilled" && Array.isArray(selicRes.value) && selicRes.value[0]) {
+      selic = {
+        value: Number(selicRes.value[0].valor)
+      };
+    }
+
+    const payload = { ibov, usd, eur, selic };
+    marketCache = { data: payload, timestamp: Date.now() };
+    res.json(payload);
+  } catch (err) {
+    console.error("Erro ao buscar indicadores de mercado:", err);
+    res.status(500).json({ error: "Erro ao carregar indicadores de mercado" });
+  }
+});
 
 //By year
 app.get("/api/monthly-profit", requireAuth, async (req, res) => {
@@ -1475,6 +1662,9 @@ app.get("/api/owners", requireAuth, async (req, res) => {
     res.status(500).send("Error fetching owners");
   }
 });
+
+
+
 
 //serve regardless of index.html
 app.get("/", (req, res) => {
